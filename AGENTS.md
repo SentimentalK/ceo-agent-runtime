@@ -9,6 +9,7 @@ This repository contains reusable capabilities. The user and CEO agents use them
 | `content.extract_url` | Get the content of a URL: video transcripts (YouTube, Bilibili, WeChat Channels), WeChat articles, and web page text. | `capabilities/content.extract_url/AGENT_GUIDE.md` |
 | `video.generate_subtitles` | Make SRT and VTT subtitles for a local video file. Put the subtitles into an MP4. | `capabilities/video.generate_subtitles/AGENT_GUIDE.md` |
 | `document.pptx_to_md` | Convert a PPTX file to Markdown, with OCR of images. | `capabilities/document.pptx_to_md/AGENT_GUIDE.md` |
+| `document.pdf_to_txt` | Convert a PDF file to plain text. Uses the text layer. Uses local OCR for scanned pages. | `capabilities/document.pdf_to_txt/AGENT_GUIDE.md` |
 | `discord.channel` | Read messages in a Discord channel. Send a reply. Add a reaction. Delete a message. | `capabilities/discord.channel/AGENT_GUIDE.md` |
 |`video.download`|Download the video file (MP4) of a URL. Up to 1080p by default. Audio is not converted.|`capabilities/video.download/AGENT_GUIDE.md`|
 |`audio.download`|Download the audio of a URL as an MP3 file.|`capabilities/audio.download/AGENT_GUIDE.md`|
