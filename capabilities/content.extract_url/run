@@ -81,13 +81,33 @@ set -e
 sync || true
 
 if [[ $SCRIPT_EXIT_CODE -eq 0 && -s "$TMP_RESULT" ]]; then
+    # Sanitize in case C-level library logging was printed before JSON
+    python3 -c "
+import json, sys
+try:
+    with open(sys.argv[1], 'r', encoding='utf-8') as f:
+        content = f.read()
+    start = content.find('{')
+    end = content.rfind('}')
+    if start != -1 and end != -1 and end > start:
+        data = json.loads(content[start:end+1])
+        with open(sys.argv[1], 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+except Exception:
+    pass
+" "$TMP_RESULT" 2>/dev/null || true
+
     # Validate JSON syntax
     if python3 -m json.tool "$TMP_RESULT" > /dev/null 2>&1; then
         mv "$TMP_RESULT" "$FINAL_RESULT"
         
         # Calculate SHA256 and size
         FILE_SIZE=$(wc -c < "$FINAL_RESULT" | tr -d ' ')
-        FILE_SHA256=$(sha256sum "$FINAL_RESULT" | awk '{print $1}')
+        if command -v sha256sum > /dev/null 2>&1; then
+            FILE_SHA256=$(sha256sum "$FINAL_RESULT" | awk '{print $1}')
+        else
+            FILE_SHA256=$(shasum -a 256 "$FINAL_RESULT" | awk '{print $1}')
+        fi
         
         # Check transcript_status
         TRANSCRIPT_STATUS=$(python3 -c "
