@@ -34,6 +34,6 @@ This repository contains reusable capabilities. The user and CEO agents use them
    5. Commit and push.
 5. If you change a capability, run its tests. Then commit and push.
 6. Put temporary files in `temp/<task-name>/` at the repository root. When the task is complete, delete your folder. Do not delete other folders in `temp/`.
-7. Keep credentials in `.env` at the repository root. Do not commit credentials.
+7. Keep secrets in Infisical, the canonical secret store. Run a capability with `infisical run -- <command>`. Or configure a gitignored `.infisical.json` at the repository root. `.env` at the repository root is an optional local fallback and cache. Do not commit `.env` or `.infisical.json`.
 8. Write guides in ASD-STE100 style: short sentences, one instruction in each sentence, imperative verbs.
 9. Put browser recipes in `flows/<site>/<task>.yaml`. Reference credentials as `${secret:KEY}` from Infisical. Do not put credential values in a flow.

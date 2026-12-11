@@ -74,7 +74,7 @@ Score guide: `29` to `32` is the same master. `24` to `29` is the same performan
 - `yt-dlp`, `ffmpeg` in `PATH`. ffmpeg must have the `chromaprint` muxer.
 - Python module `mutagen`.
 - `rclone` in `PATH`. The remote (`onedrive:`) must be configured.
-- `DOWNTIFY_USERNAME` and `DOWNTIFY_PASSWORD` in `.env` at the repository root.
+- `DOWNTIFY_USERNAME` and `DOWNTIFY_PASSWORD` in Infisical. Run the command with `infisical run --`, or configure a gitignored `.infisical.json`. A gitignored `.env` at the repository root works as a local fallback.
 - Run `music.playlist_to_cloud` first. The download folder must exist.
 - A Spotify preview is not available for every track. Such tracks have no audio check.
 

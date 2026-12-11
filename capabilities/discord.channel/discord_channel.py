@@ -2,14 +2,17 @@
 """
 Read, send, react to, and delete messages in a Discord channel via the REST API.
 
-Config (environment variables override <repo>/.env):
+Config, in this order:
+  os.environ                         values from `infisical run --` or the shell
+  Infisical                          when .infisical.json or INFISICAL_PROJECT_ID exists
+  <repo>/.env                        optional local fallback and cache
+
   DISCORD_BOT_TOKEN           bot token
   DISCORD_DEFAULT_CHANNEL_ID  channel used when --channel is omitted
 """
 
 import argparse
 import json
-import os
 import sys
 import time
 import urllib.error
@@ -22,21 +25,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 USER_AGENT = "DiscordBot (https://github.com/SentimentalK/ceo-agent-runtime, 1.0)"
 MAX_MESSAGE_LEN = 2000
 
+sys.path.insert(0, str(REPO_ROOT / "capabilities"))
+from _lib.secrets import load_secrets  # noqa: E402
+
+DISCORD_KEYS = ("DISCORD_BOT_TOKEN", "DISCORD_DEFAULT_CHANNEL_ID")
+
 
 def load_config() -> dict:
-    config = {}
-    env_file = REPO_ROOT / ".env"
-    if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            config[key.strip()] = value.strip().strip("'\"")
-    for key in ("DISCORD_BOT_TOKEN", "DISCORD_DEFAULT_CHANNEL_ID"):
-        if os.environ.get(key):
-            config[key] = os.environ[key]
-    return config
+    return load_secrets(DISCORD_KEYS)
 
 
 def fail(message: str, code: int = 1) -> None:
@@ -177,7 +173,7 @@ def main() -> None:
     token = config.get("DISCORD_BOT_TOKEN")
     channel = args.channel or config.get("DISCORD_DEFAULT_CHANNEL_ID")
     if not token:
-        fail(f"DISCORD_BOT_TOKEN is not set (env or {REPO_ROOT / '.env'})", 2)
+        fail("DISCORD_BOT_TOKEN is not set in Infisical, .env, or the environment", 2)
     if not channel:
         fail("No channel: pass --channel or set DISCORD_DEFAULT_CHANNEL_ID", 2)
 

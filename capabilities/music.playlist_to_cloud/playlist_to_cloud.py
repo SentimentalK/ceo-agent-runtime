@@ -26,26 +26,20 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 DEFAULT_DOWNLOADS = os.path.expanduser("~/downtify/downloads")
 DEFAULT_DEST = "onedrive:40_音乐"
 UPLOAD_GLOBS = ("*.mp3", "*.lrc")
+DOWNTIFY_KEYS = (
+    "DOWNTIFY_URL",
+    "DOWNTIFY_USERNAME",
+    "DOWNTIFY_PASSWORD",
+    "DOWNTIFY_CLOUD_DEST",
+    "DOWNTIFY_DOWNLOADS",
+)
+
+sys.path.insert(0, os.path.join(REPO_ROOT, "capabilities"))
+from _lib.secrets import load_secrets  # noqa: E402
 
 
 def log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
-
-
-def load_dotenv(path: str) -> None:
-    """Add KEY=VALUE pairs from ``.env`` to the environment when missing."""
-    if not os.path.exists(path):
-        return
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key = key.strip()
-            value = value.strip().strip("'\"")
-            if key and key not in os.environ:
-                os.environ[key] = value
 
 
 class DowntifyError(RuntimeError):
@@ -312,7 +306,7 @@ def run_upload_only(client: Downtify, names, args) -> list:
 
 
 def main() -> int:
-    load_dotenv(os.path.join(REPO_ROOT, ".env"))
+    secrets = load_secrets(DOWNTIFY_KEYS)
 
     parser = argparse.ArgumentParser(
         description="Download Spotify playlists with Downtify, then upload them with rclone."
@@ -335,9 +329,9 @@ def main() -> int:
     if not urls:
         parser.error("Give at least one playlist URL, or use --file.")
 
-    missing = [key for key in ("DOWNTIFY_USERNAME", "DOWNTIFY_PASSWORD") if not os.environ.get(key)]
+    missing = [key for key in ("DOWNTIFY_USERNAME", "DOWNTIFY_PASSWORD") if not secrets.get(key)]
     if missing:
-        log(f"Error: set {', '.join(missing)} in .env or the environment.")
+        log(f"Error: set {', '.join(missing)} in Infisical or .env (or the environment).")
         return 3
 
     client = Downtify(
