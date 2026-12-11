@@ -13,7 +13,7 @@ capabilities/music.verify_playlist/run "<PLAYLIST_URL>" [options]
 - `--downloads DIR`: Downtify download folder. Default: `~/downtify/downloads`.
 - `--dest REMOTE`: rclone destination folder. Default: `onedrive:40_音乐`.
 - `--folder NAME`: Playlist folder name. Default: found from the files.
-- `--staging DIR`: Folder for temporary files. Default: `temp/`.
+- `--staging DIR`: Folder for temporary files. Default: `.runtime/temp/`.
 
 ## Steps
 

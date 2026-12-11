@@ -39,6 +39,7 @@ from playlist_to_cloud import (  # noqa: E402
 )
 
 sys.path.insert(0, os.path.join(REPO_ROOT, "capabilities"))
+from _lib.paths import temp_dir  # noqa: E402
 from _lib.secrets import load_secrets  # noqa: E402
 
 DOWNTIFY_KEYS = (
@@ -403,7 +404,7 @@ def main() -> int:
     parser.add_argument("playlist", help="Spotify playlist URL.")
     parser.add_argument("--dest", default=os.environ.get("DOWNTIFY_CLOUD_DEST", DEFAULT_DEST))
     parser.add_argument("--downloads", default=os.environ.get("DOWNTIFY_DOWNLOADS", DEFAULT_DOWNLOADS))
-    parser.add_argument("--staging", default=os.path.join(REPO_ROOT, "temp"), help="Folder for the temporary downloads.")
+    parser.add_argument("--staging", default=str(temp_dir(REPO_ROOT)), help="Folder for the temporary downloads. Default: .runtime/temp.")
     parser.add_argument("--tolerance", type=float, default=1.0, help="Allowed duration difference in seconds. Default: 1.")
     parser.add_argument("--candidates", type=int, default=10, help="Search results to inspect. Default: 10.")
     parser.add_argument("--attempts", type=int, default=4, help="Candidates to download and check per track. Default: 4.")
