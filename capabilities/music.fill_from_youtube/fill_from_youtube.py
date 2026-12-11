@@ -34,9 +34,19 @@ from playlist_to_cloud import (  # noqa: E402
     REPO_ROOT,
     Downtify,
     DowntifyError,
-    load_dotenv,
     log,
     sanitize,
+)
+
+sys.path.insert(0, os.path.join(REPO_ROOT, "capabilities"))
+from _lib.secrets import load_secrets  # noqa: E402
+
+DOWNTIFY_KEYS = (
+    "DOWNTIFY_URL",
+    "DOWNTIFY_USERNAME",
+    "DOWNTIFY_PASSWORD",
+    "DOWNTIFY_CLOUD_DEST",
+    "DOWNTIFY_DOWNLOADS",
 )
 
 MEDIA_SUFFIXES = (".mp3", ".lrc")
@@ -386,7 +396,7 @@ def process(songs, folder: str, args) -> list:
 
 
 def main() -> int:
-    load_dotenv(os.path.join(REPO_ROOT, ".env"))
+    secrets = load_secrets(DOWNTIFY_KEYS)
     parser = argparse.ArgumentParser(
         description="Fill tracks that Downtify missed, from YouTube, using a duration match."
     )
@@ -403,9 +413,9 @@ def main() -> int:
     parser.add_argument("--no-upload", action="store_true", help="Write local files only. Do not run rclone.")
     args = parser.parse_args()
 
-    missing = [key for key in ("DOWNTIFY_USERNAME", "DOWNTIFY_PASSWORD") if not os.environ.get(key)]
+    missing = [key for key in ("DOWNTIFY_USERNAME", "DOWNTIFY_PASSWORD") if not secrets.get(key)]
     if missing:
-        log(f"Error: set {', '.join(missing)} in .env or the environment.")
+        log(f"Error: set {', '.join(missing)} in Infisical or .env (or the environment).")
         return 3
     os.makedirs(args.staging, exist_ok=True)
 

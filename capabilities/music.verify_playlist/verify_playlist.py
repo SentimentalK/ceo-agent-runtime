@@ -35,11 +35,21 @@ from playlist_to_cloud import (  # noqa: E402
     REPO_ROOT,
     Downtify,
     DowntifyError,
-    load_dotenv,
     log,
     sanitize,
 )
 from fill_from_youtube import chromaprint, find_folder, similarity  # noqa: E402
+
+sys.path.insert(0, os.path.join(REPO_ROOT, "capabilities"))
+from _lib.secrets import load_secrets  # noqa: E402
+
+DOWNTIFY_KEYS = (
+    "DOWNTIFY_URL",
+    "DOWNTIFY_USERNAME",
+    "DOWNTIFY_PASSWORD",
+    "DOWNTIFY_CLOUD_DEST",
+    "DOWNTIFY_DOWNLOADS",
+)
 
 MATCH_MEAN = 29.0
 SAME_PERFORMANCE_MEAN = 24.0
@@ -103,7 +113,7 @@ def verdict(mean: float) -> str:
 
 
 def main() -> int:
-    load_dotenv(os.path.join(REPO_ROOT, ".env"))
+    secrets = load_secrets(DOWNTIFY_KEYS)
     parser = argparse.ArgumentParser(description="Verify playlist audio against the Spotify previews.")
     parser.add_argument("playlist", help="Spotify playlist URL.")
     parser.add_argument("--downloads", default=os.environ.get("DOWNTIFY_DOWNLOADS", DEFAULT_DOWNLOADS))
@@ -112,9 +122,9 @@ def main() -> int:
     parser.add_argument("--folder", help="Playlist folder name. Default: found from the files.")
     args = parser.parse_args()
 
-    missing = [key for key in ("DOWNTIFY_USERNAME", "DOWNTIFY_PASSWORD") if not os.environ.get(key)]
+    missing = [key for key in ("DOWNTIFY_USERNAME", "DOWNTIFY_PASSWORD") if not secrets.get(key)]
     if missing:
-        log(f"Error: set {', '.join(missing)} in .env or the environment.")
+        log(f"Error: set {', '.join(missing)} in Infisical or .env (or the environment).")
         return 3
 
     client = Downtify(

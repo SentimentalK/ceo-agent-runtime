@@ -57,7 +57,7 @@ Exit code `0`: no `MISMATCH` and no `MISSING`. Exit code `2`: one or more proble
 
 - `ffmpeg` in `PATH`. ffmpeg must have the `chromaprint` muxer.
 - `rclone` in `PATH`.
-- `DOWNTIFY_USERNAME` and `DOWNTIFY_PASSWORD` in `.env` at the repository root.
+- `DOWNTIFY_USERNAME` and `DOWNTIFY_PASSWORD` in Infisical. Run the command with `infisical run --`, or configure a gitignored `.infisical.json`. A gitignored `.env` at the repository root works as a local fallback.
 - The playlist must have a batch in Downtify, or a local folder.
 
 ## Limits

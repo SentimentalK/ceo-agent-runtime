@@ -61,7 +61,7 @@ Progress lines go to stderr.
 
 - Downtify must run and serve `DOWNTIFY_URL` (default `http://localhost:8000`).
 - `rclone` must be in `PATH`. The remote (`onedrive:`) must be configured.
-- Credentials: set `DOWNTIFY_USERNAME` and `DOWNTIFY_PASSWORD` in `.env` at the repository root.
+- Credentials: set `DOWNTIFY_USERNAME` and `DOWNTIFY_PASSWORD` in Infisical, the canonical secret store. Run the command with `infisical run --`, or configure a gitignored `.infisical.json`. A gitignored `.env` at the repository root works as a local fallback.
 
 ## Limits
 

@@ -39,9 +39,11 @@ On failure: `{"ok": false, "error": "..."}` and a non-zero exit code.
 4. Open **OAuth2 → URL Generator**. Select scope `bot`. Select these permissions: View Channels, Send Messages, Read Message History, Add Reactions, Manage Messages.
 5. Open the generated URL. Add the bot to your server.
 6. In Discord, enable **Settings → Advanced → Developer Mode**. Right-click the channel. Click **Copy Channel ID**.
-7. Write `.env` at the repository root:
+7. Put the two values in Infisical, the canonical secret store. Run the capability with `infisical run --`. Or configure a gitignored `.infisical.json` at the repository root.
 
-```bash
+```text
 DISCORD_BOT_TOKEN=<token>
 DISCORD_DEFAULT_CHANNEL_ID=<channel id>
 ```
+
+8. Optional: put the same keys in `.env` at the repository root. The capability reads this file as a local fallback. Do not commit `.env`.
