@@ -41,6 +41,7 @@ from playlist_to_cloud import (  # noqa: E402
 from fill_from_youtube import chromaprint, find_folder, similarity  # noqa: E402
 
 sys.path.insert(0, os.path.join(REPO_ROOT, "capabilities"))
+from _lib.paths import temp_dir  # noqa: E402
 from _lib.secrets import load_secrets  # noqa: E402
 
 DOWNTIFY_KEYS = (
@@ -118,7 +119,7 @@ def main() -> int:
     parser.add_argument("playlist", help="Spotify playlist URL.")
     parser.add_argument("--downloads", default=os.environ.get("DOWNTIFY_DOWNLOADS", DEFAULT_DOWNLOADS))
     parser.add_argument("--dest", default=os.environ.get("DOWNTIFY_CLOUD_DEST", DEFAULT_DEST))
-    parser.add_argument("--staging", default=os.path.join(REPO_ROOT, "temp"), help="Folder for temporary files.")
+    parser.add_argument("--staging", default=str(temp_dir(REPO_ROOT)), help="Folder for temporary files. Default: .runtime/temp.")
     parser.add_argument("--folder", help="Playlist folder name. Default: found from the files.")
     args = parser.parse_args()
 

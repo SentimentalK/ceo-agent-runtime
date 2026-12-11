@@ -10,6 +10,13 @@ capabilities/browser.run_flow/setup
 
 Needs `uv`, `google-chrome`, and the `infisical` CLI (logged in) in `PATH`.
 
+## Runtime paths
+
+The runtime root is `<repo>/.runtime`. Set `AGENT_RUNTIME_DIR` to use another folder.
+Chrome profiles are in `<runtime root>/browser.run_flow/profiles`. Set `BROWSER_FLOW_PROFILES` to use another folder.
+Run artifacts are in `<runtime root>/temp/browser.run_flow`. Set `--out DIR` to use another folder.
+A linked git worktree uses the main checkout root.
+
 ## Run
 
 ```bash
@@ -19,7 +26,7 @@ capabilities/browser.run_flow/run open <URL> --profile NAME
 capabilities/browser.run_flow/run attach [flow.yaml] [--step '<yaml>' ...] [--snapshot] [--cdp 9222]
 ```
 
-- `run`: runs the flow. Prints a JSON result to stdout. Writes a log and artifacts to `temp/browser.run_flow/<flow>/<time>/`.
+- `run`: runs the flow. Prints a JSON result to stdout. Writes a log and artifacts to `.runtime/temp/browser.run_flow/<flow>/<time>/`.
 - `snapshot`: opens the URL and prints the accessibility tree of the page. Use it to find targets before you write a flow.
 - `open`: opens a headed browser in a profile and waits until you close the window. Use it for a one-time manual sign-on.
 - `attach`: runs steps in a browser that `run --keep-open`, `run --pause-on-fail`, or `open` started. The browser stays open after `attach` ends. Use it to explore a signed-on site one step at a time. Without steps, or with `--snapshot`, it prints the accessibility tree of the current page.
@@ -34,7 +41,8 @@ capabilities/browser.run_flow/run attach [flow.yaml] [--step '<yaml>' ...] [--sn
 
 ## Options for `run`
 
-- `--profile NAME`: Chrome profile. Default: the `profile` key in the flow, then `default`. Profiles persist cookies and sessions in `~/.local/share/browser.run_flow/profiles/`.
+- `--profile NAME`: Chrome profile. Default: the `profile` key in the flow, then `default`. Profiles persist cookies and sessions in `.runtime/browser.run_flow/profiles/`.
+- `--profile-dir DIR`: base folder for Chrome profiles. Default: `.runtime/browser.run_flow/profiles`.
 - `--headless`: no window. Do not use it for bank sites. They detect headless browsers.
 - `--keep-open`: keep the browser open after the last step until the window is closed.
 - `--pause-on-fail`: keep the browser open after a failed step. The user can then finish the step by hand.
@@ -135,11 +143,19 @@ steps:
 3. Before you write a new flow, run `snapshot` on the page. Build targets from the tree.
 4. When a step fails, read `fail-step<N>.snapshot.yaml` in the artifacts folder. Fix the target. Run again with `--from-step N` if the browser state allows it.
 5. If a flow needs a one-time code and no code source is set up, run with `--keep-open` and ask the user to type the code in the browser window.
-6. Delete the `temp/browser.run_flow/` artifacts when the task is complete.
+6. Delete the `.runtime/temp/browser.run_flow/` artifacts when the task is complete.
 7. Do not use `wait_for: {load: networkidle}` on bank sites. They poll the server and never go idle. Wait for a heading or a button instead.
 8. Do not click "Accept" or "No thanks" on an offer page. Go to the next URL with `goto` instead.
 
 ## Tests
+
+Run the path unit tests:
+
+```bash
+python3 -m unittest discover -s capabilities/browser.run_flow/tests -p 'test_*.py'
+```
+
+Run the browser smoke tests:
 
 ```bash
 capabilities/browser.run_flow/tests/run_tests.sh

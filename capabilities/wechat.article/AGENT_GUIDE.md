@@ -11,7 +11,7 @@ capabilities/wechat.article/setup
 ## Extract an article
 
 ```bash
-capabilities/wechat.article/run extract --url "<article URL>" --out temp/<task>/article
+capabilities/wechat.article/run extract --url "<article URL>" --out .runtime/temp/<task>/article
 ```
 
 The command writes `article.json`, `content.html`, and `images/`.
@@ -21,7 +21,7 @@ The command writes `article.json`, `content.html`, and `images/`.
 ```bash
 capabilities/wechat.article/run create-draft \
   --title "<title>" \
-  --content temp/<task>/article/content.html \
+  --content .runtime/temp/<task>/article/content.html \
   --footer "转载自 <账号>（原公众号），原文发布于 YYYY-MM-DD。" \
   --cdp 9223
 ```

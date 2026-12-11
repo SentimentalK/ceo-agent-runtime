@@ -33,9 +33,10 @@ from playwright.sync_api import (
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-PROFILES_DIR = Path(
-    os.environ.get("BROWSER_FLOW_PROFILES", Path.home() / ".local/share/browser.run_flow/profiles")
-)
+if str(REPO / "capabilities") not in sys.path:
+    sys.path.insert(0, str(REPO / "capabilities"))
+from _lib.paths import browser_profiles_dir, temp_dir  # noqa: E402
+
 ACTIONS = {
     "include", "goto", "click", "fill", "type", "press", "select", "check", "wait_for", "wait_for_code",
     "assert", "extract", "download", "screenshot", "snapshot", "evaluate", "sleep", "log", "shell",
@@ -657,8 +658,15 @@ def load_flow(path: Path, _depth: int = 0) -> dict:
     return data
 
 
-def launch(p, profile: str, headless: bool, cdp_port: int = 0):
-    user_dir = PROFILES_DIR / profile
+def resolve_profiles_dir(override: str | None = None) -> Path:
+    """Return the Chrome profile base directory. An explicit value wins."""
+    if override:
+        return Path(override).expanduser().resolve()
+    return browser_profiles_dir(REPO)
+
+
+def launch(p, profile: str, headless: bool, cdp_port: int = 0, profiles_dir: str | None = None):
+    user_dir = resolve_profiles_dir(profiles_dir) / profile
     user_dir.mkdir(parents=True, exist_ok=True)
     extra = [f"--remote-debugging-port={cdp_port}"] if cdp_port else []
     return p.chromium.launch_persistent_context(
@@ -699,7 +707,7 @@ def cmd_run(args) -> int:
     secrets = Secrets(flow.get("secrets"), variables)
 
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(args.out).resolve() if args.out else REPO / "temp" / "browser.run_flow" / _slug(name) / stamp
+    out = Path(args.out).resolve() if args.out else temp_dir(REPO) / "browser.run_flow" / _slug(name) / stamp
     out.mkdir(parents=True, exist_ok=True)
     log_file = (out / "log.txt").open("a")
 
@@ -717,7 +725,7 @@ def cmd_run(args) -> int:
         cdp_port = args.cdp_port if args.cdp_port is not None else (DEFAULT_CDP_PORT if args.keep_open or args.pause_on_fail else 0)
         if cdp_port:
             log(f"CDP port {cdp_port}: use `run attach --cdp {cdp_port} ...` to drive this browser")
-        context = launch(p, profile, headless, cdp_port)
+        context = launch(p, profile, headless, cdp_port, resolve_profiles_dir(args.profile_dir))
         page = context.pages[0] if context.pages else context.new_page()
         page.set_default_timeout(DEFAULT_TIMEOUT * 1000)
         runner = Runner(page, secrets, out, log)
@@ -766,10 +774,10 @@ def cmd_run(args) -> int:
 
 
 def cmd_snapshot(args) -> int:
-    out = Path(args.out).resolve() if args.out else REPO / "temp" / "browser.run_flow" / "snapshot"
+    out = Path(args.out).resolve() if args.out else temp_dir(REPO) / "browser.run_flow" / "snapshot"
     out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        context = launch(p, args.profile, args.headless)
+        context = launch(p, args.profile, args.headless, profiles_dir=resolve_profiles_dir(args.profile_dir))
         page = context.pages[0] if context.pages else context.new_page()
         if args.url:
             page.goto(args.url, timeout=60_000)
@@ -786,7 +794,7 @@ def cmd_snapshot(args) -> int:
 
 def cmd_open(args) -> int:
     with sync_playwright() as p:
-        context = launch(p, args.profile, False, args.cdp_port)
+        context = launch(p, args.profile, False, args.cdp_port, resolve_profiles_dir(args.profile_dir))
         page = context.pages[0] if context.pages else context.new_page()
         if args.url:
             page.goto(args.url, timeout=60_000)
@@ -801,7 +809,7 @@ def cmd_open(args) -> int:
 
 def cmd_attach(args) -> int:
     """Run steps against a browser that `run --keep-open` or `open` started (CDP)."""
-    out = Path(args.out).resolve() if args.out else REPO / "temp" / "browser.run_flow" / "attach"
+    out = Path(args.out).resolve() if args.out else temp_dir(REPO) / "browser.run_flow" / "attach"
     out.mkdir(parents=True, exist_ok=True)
     steps: list = []
     flow: dict = {}
@@ -878,7 +886,8 @@ def main(argv=None) -> int:
     r.add_argument("--headless", action="store_true")
     r.add_argument("--keep-open", action="store_true", help="keep the browser open after the flow")
     r.add_argument("--pause-on-fail", action="store_true", help="keep the browser open if a step fails")
-    r.add_argument("--out", help="artifacts folder (default temp/browser.run_flow/<flow>/<time>)")
+    r.add_argument("--out", help="artifacts folder (default .runtime/temp/browser.run_flow/<flow>/<time>)")
+    r.add_argument("--profile-dir", help="base folder for Chrome profiles (default .runtime/browser.run_flow/profiles)")
     r.add_argument("--var", action="append", metavar="KEY=VALUE")
     r.add_argument("--from-step", type=int, metavar="N", help="skip steps before N")
     r.add_argument("--cdp-port", type=int, help=f"expose a CDP port for `attach` (default {DEFAULT_CDP_PORT} with --keep-open/--pause-on-fail)")
@@ -899,12 +908,14 @@ def main(argv=None) -> int:
     s.add_argument("--headless", action="store_true")
     s.add_argument("--wait", type=float, default=2, help="seconds to wait after load")
     s.add_argument("--out")
+    s.add_argument("--profile-dir", help="base folder for Chrome profiles (default .runtime/browser.run_flow/profiles)")
     s.set_defaults(fn=cmd_snapshot)
 
     o = sub.add_parser("open", help="open a headed browser in a profile and wait until it is closed")
     o.add_argument("url", nargs="?")
     o.add_argument("--profile", default="default")
     o.add_argument("--cdp-port", type=int, default=DEFAULT_CDP_PORT)
+    o.add_argument("--profile-dir", help="base folder for Chrome profiles (default .runtime/browser.run_flow/profiles)")
     o.set_defaults(fn=cmd_open)
 
     args = ap.parse_args(argv)

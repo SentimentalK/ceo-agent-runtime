@@ -15,7 +15,7 @@ capabilities/music.fill_from_youtube/run "<PLAYLIST_URL>" --dry-run
 
 - `--dest REMOTE`: rclone destination folder. Default: `onedrive:40_音乐`.
 - `--downloads DIR`: Downtify download folder. Default: `~/downtify/downloads`.
-- `--staging DIR`: Folder for temporary downloads. Default: `temp/`.
+- `--staging DIR`: Folder for temporary downloads. Default: `.runtime/temp/`.
 - `--tolerance SECONDS`: Maximum duration difference. Default: `1`.
 - `--candidates N`: Search results to inspect for each query. Default: `10`.
 - `--attempts N`: Candidates to download and check for each track. Default: `4`.

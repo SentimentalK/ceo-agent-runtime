@@ -16,7 +16,7 @@ capabilities/wechat.login/run open --profile wechat-b --cdp-port 9223
 
 Scan the QR code if the browser shows the login page.
 
-The session persists in `~/.local/share/browser.run_flow/profiles/wechat-b`. A later `open` reuses it.
+The session persists in `.runtime/browser.run_flow/profiles/wechat-b`. A later `open` reuses it.
 
 Use a different profile for each official account.
 

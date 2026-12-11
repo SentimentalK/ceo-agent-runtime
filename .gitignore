@@ -13,5 +13,6 @@ dist/
 build/
 .ceo/
 .env
+.runtime/
 temp/
 .infisical.json
