@@ -43,7 +43,7 @@ capabilities/k3s.deploy_image/run \
 - `--namespace`: Kubernetes namespace of the Deployment.
 - `--deployment`: Deployment name.
 - `--health-url`: URL for the post-deploy health check.
-- `--arch`: Target architecture. Default: `arm64`.
+- `--arch`: Target architecture. Default: `arm64`. Use only lowercase letters, digits, underscores, and hyphens, for example `arm64` or `x86_64`.
 - `--build-mode`: `local-buildx` or `remote-native`. Default: `local-buildx`.
 - `--expect-status`: Expected health HTTP status. Use commas for more codes, for example `200,503`. Default: `200`.
 - `--keep-old-tags`: Number of old `<name>:sha-*` tags to keep. Default: `2`.
@@ -55,13 +55,13 @@ capabilities/k3s.deploy_image/run \
 ## Steps
 
 1. Preflight. Read the git revision. Warn when the working tree is dirty. Check the Dockerfile and the build context. Warn when the target root disk is more than 80% full.
-2. Cross-architecture lint. When `local-buildx` builds for another architecture, check each builder stage. A builder stage must have `--platform=$BUILDPLATFORM`. Without it, the build can fail with `exec format error`.
+2. Cross-architecture lint. When `local-buildx` builds for another architecture, check each builder stage. A builder stage must have `--platform=$BUILDPLATFORM`. Without it, the build can fail with `exec format error`. The lint also runs with `--dry-run`, so the dry run predicts the real failure. Only `--allow-qemu` accepts emulation. The lint failure exits with code 2.
 3. Build. Tag the mutable image tag and the immutable `<name>:sha-<shortsha>` tag. Add the label `org.opencontainers.image.revision=<sha>`.
 4. Verify the architecture. `local-buildx` reads `docker image inspect`. Stop if the architecture is not `--arch`. Do not touch containerd or the cluster.
 5. Import. Run `docker save <image> <rollback-tag> | ssh <host> sudo k3s ctr images import -`. Do not write a tarball to disk.
 6. Restart. Save the previous image. Run `rollout restart` and `rollout status`. Measure the rollout time.
 7. Check health. Poll `--health-url` until the status is in `--expect-status`. Stop with exit code 1 after `--timeout` seconds.
-8. Prune. Remove only old `<name>:sha-*` tags beyond `--keep-old-tags`. Keep the current rollback tag. Keep images that a running container uses. Never run `ctr images prune -a`.
+8. Prune. Remove only old `<name>:sha-*` tags beyond `--keep-old-tags`. Keep the current rollback tag. Keep images that a running container uses. Keep a tag when its creation time cannot be read. Never run `ctr images prune -a`. Match the configured repository exactly. An unqualified `--image app:arm64` matches `app` and `docker.io/library/app` only. It never matches another registry that has the same final name.
 
 `remote-native` builds on the target host. The tool sends `git archive HEAD` over SSH. The remote script uses `mktemp -d` and a `trap` to remove the directory. The script starts Docker only when the socket is not active. The script stops Docker only when it started Docker. The script verifies the architecture before the import.
 

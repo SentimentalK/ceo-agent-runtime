@@ -64,6 +64,10 @@ case "$cmd" in
         ;;
     *"images info"*)
         ref="${cmd##* }"
+        if [ -n "${FAKE_INFO_FAIL_TAG:-}" ] && [ "$ref" = "$FAKE_INFO_FAIL_TAG" ]; then
+            echo "error: cannot read image info" >&2
+            exit 1
+        fi
         last="${ref: -1}"
         case "$last" in
             a) day=01 ;;
@@ -329,11 +333,87 @@ class BuildPlatformTest(DeployTestBase):
                             "--json",
                         ]
                     )
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)
         payload = json.loads(out.getvalue())
         self.assertFalse(payload["ok"])
         self.assertIn("--platform=$BUILDPLATFORM", payload["error"])
         self.assertEqual(self.commands(), "", "preflight must stop before docker runs")
+
+    def test_dry_run_fails_without_buildplatform(self):
+        self.write_dockerfile(
+            "FROM golang:1.22 AS build\n"
+            "RUN true\n"
+            "FROM alpine:3.20\n"
+            "COPY --from=build /x /x\n"
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with patch("platform.machine", return_value="x86_64"):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = self.deploy.main(
+                    [
+                        "--repo",
+                        str(self.app),
+                        "--image",
+                        "app:arm64",
+                        "--host",
+                        "host.example.com",
+                        "--namespace",
+                        "demo",
+                        "--deployment",
+                        "app",
+                        "--health-url",
+                        "https://example.com/readyz",
+                        "--dry-run",
+                        "--json",
+                    ]
+                )
+        self.assertEqual(code, 2)
+        payload = json.loads(out.getvalue())
+        self.assertFalse(payload["ok"])
+        self.assertIn("--platform=$BUILDPLATFORM", payload["error"])
+        self.assertEqual(self.commands(), "", "the dry-run lint must stop before docker runs")
+
+    def test_dry_run_with_allow_qemu_prints_the_plan(self):
+        self.write_dockerfile(
+            "FROM golang:1.22 AS build\n"
+            "RUN true\n"
+            "FROM alpine:3.20\n"
+            "COPY --from=build /x /x\n"
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with patch("platform.machine", return_value="x86_64"):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = self.deploy.main(
+                    [
+                        "--repo",
+                        str(self.app),
+                        "--image",
+                        "app:arm64",
+                        "--host",
+                        "host.example.com",
+                        "--namespace",
+                        "demo",
+                        "--deployment",
+                        "app",
+                        "--health-url",
+                        "https://example.com/readyz",
+                        "--dry-run",
+                        "--allow-qemu",
+                        "--json",
+                    ]
+                )
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out.getvalue())["ok"])
+        self.assertIn("--platform=$BUILDPLATFORM", err.getvalue())
+        self.assertEqual(self.commands(), "")
+
+
+class ArchValidationTest(DeployTestBase):
+    def test_shell_injection_in_arch_is_rejected_before_any_command(self):
+        result = self.run_cli("--arch", "arm64; touch /tmp/pwned", "--dry-run")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--arch", result.stderr)
+        self.assertEqual(self.commands(), "")
 
 
 class ArchVerificationTest(DeployTestBase):
@@ -416,6 +496,37 @@ class LocalBuildxHappyPathTest(DeployTestBase):
         code, payload, _ = self.run_json("--keep-old-tags", "0")
         self.assertEqual(code, 0, msg=payload)
         self.assertEqual(payload["pruned_tags"], ["app:sha-bbbb"])
+
+    def test_other_registry_with_same_name_is_never_pruned(self):
+        sha = self.short_sha()
+        foreign = "registry.example.com/team/app:sha-1"
+        self.images_file.write_text(
+            "\n".join([foreign, "app:sha-aaaa", "app:sha-bbbb", f"app:sha-{sha}"]) + "\n",
+            encoding="utf-8",
+        )
+        code, payload, _ = self.run_json("--keep-old-tags", "0")
+        self.assertEqual(code, 0, msg=payload)
+        self.assertEqual(sorted(payload["pruned_tags"]), ["app:sha-aaaa", "app:sha-bbbb"])
+        self.assertNotIn(foreign, payload["pruned_tags"])
+        commands = self.commands()
+        self.assertNotIn(f"images info {foreign}", commands)
+        self.assertNotIn(f"images rm {foreign}", commands)
+
+    def test_failed_timestamp_query_protects_the_tag(self):
+        sha = self.short_sha()
+        failed = "app:sha-aaaa"
+        self.images_file.write_text(
+            "\n".join([failed, "app:sha-bbbb", "app:sha-cccc", f"app:sha-{sha}"]) + "\n",
+            encoding="utf-8",
+        )
+        code, payload, err = self.run_json(
+            "--keep-old-tags", "0", env={"FAKE_INFO_FAIL_TAG": failed}
+        )
+        self.assertEqual(code, 0, msg=payload)
+        self.assertEqual(sorted(payload["pruned_tags"]), ["app:sha-bbbb", "app:sha-cccc"])
+        self.assertNotIn(failed, payload["pruned_tags"])
+        self.assertIn(f"cannot read the creation time of {failed}", err)
+        self.assertNotIn(f"images rm {failed}", self.commands())
 
 
 class RemoteNativeHappyPathTest(DeployTestBase):

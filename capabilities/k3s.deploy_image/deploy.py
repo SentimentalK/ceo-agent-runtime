@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 BUILD_MODES = ("local-buildx", "remote-native")
+ARCH_PATTERN = re.compile(r"^[a-z0-9_-]+$")
 DEFAULT_ARCH = "arm64"
 DEFAULT_BUILD_MODE = "local-buildx"
 DEFAULT_EXPECT_STATUS = "200"
@@ -44,6 +45,14 @@ SSH_OPTIONS = ("-o", "BatchMode=yes")
 
 class DeployError(RuntimeError):
     """The deploy cannot continue. The message is for the user."""
+
+    exit_code = 1
+
+
+class LintError(DeployError):
+    """The Dockerfile cannot build for the target architecture."""
+
+    exit_code = 2
 
 
 def log(message: str) -> None:
@@ -65,6 +74,28 @@ def normalize_arch(value: str) -> str:
     }
     text = value.strip().lower()
     return aliases.get(text, text)
+
+
+def normalize_repository(name: str) -> str:
+    """Return the fully qualified repository name of an image without its tag."""
+    text = name.strip()
+    first, separator, _ = text.partition("/")
+    if not separator:
+        return f"docker.io/library/{text}"
+    if first != "localhost" and "." not in first and ":" not in first:
+        return f"docker.io/{text}"
+    return text
+
+
+def rollback_repositories(image_name: str) -> tuple[str, ...]:
+    """Return the repositories that can hold the rollback tags of an image."""
+    normalized = normalize_repository(image_name)
+    names = {normalized}
+    if normalized.startswith("docker.io/library/"):
+        names.add(normalized[len("docker.io/library/") :])
+    elif normalized.startswith("docker.io/"):
+        names.add(normalized[len("docker.io/") :])
+    return tuple(sorted(names))
 
 
 def split_image(image: str) -> tuple[str, str]:
@@ -207,7 +238,7 @@ def check_build_platform(
             )
             if allow_qemu:
                 return message
-            raise DeployError(message)
+            raise LintError(message)
         if stage["alias"]:
             known_aliases.add(stage["alias"])
     return None
@@ -276,6 +307,7 @@ class Deployer:
             f"sudo k3s kubectl -n {cfg.namespace} set image "
             f"deploy/{cfg.deployment} <container>=<previous-image>"
         )
+        self.rollback_repos = set(rollback_repositories(cfg.image_name))
         self.result: dict = {
             "ok": False,
             "dry_run": cfg.dry_run,
@@ -337,7 +369,7 @@ class Deployer:
         if cfg.build_mode == "local-buildx":
             host_arch = platform.machine()
             text = dockerfile_path.read_text(encoding="utf-8")
-            warning = check_build_platform(text, host_arch, cfg.arch, cfg.allow_qemu or cfg.dry_run)
+            warning = check_build_platform(text, host_arch, cfg.arch, cfg.allow_qemu)
             if warning:
                 log(f"Warning: {warning}")
 
@@ -482,6 +514,7 @@ class Deployer:
         dockerfile = remote_relative(cfg.dockerfile, "--dockerfile")
         context = remote_relative(cfg.context, "--context")
         quote = shlex.quote
+        arch = quote(cfg.arch)
         return f"""set -euo pipefail
 D=$(mktemp -d)
 docker_started=0
@@ -499,8 +532,8 @@ if ! docker info >/dev/null 2>&1; then
 fi
 docker build --label {quote(REVISION_LABEL + "=" + self.git_sha)} -f "$D"/{quote(dockerfile)} -t {quote(cfg.image)} -t {quote(self.rollback_tag)} "$D"/{quote(context)}
 BUILT_ARCH=$(docker image inspect -f '{{{{.Architecture}}}}' {quote(cfg.image)})
-if [ "$BUILT_ARCH" != {quote(cfg.arch)} ]; then
-  echo "Built image architecture is $BUILT_ARCH, but --arch {cfg.arch}. This host cannot build the requested architecture. Use --build-mode local-buildx with buildx, or use a host with the same architecture." >&2
+if [ "$BUILT_ARCH" != {arch} ]; then
+  printf 'Built image architecture is %s, but --arch %s. This host cannot build the requested architecture. Use --build-mode local-buildx with buildx, or use a host with the same architecture.\n' "$BUILT_ARCH" {arch} >&2
   exit 4
 fi
 docker save {quote(cfg.image)} {quote(self.rollback_tag)} | sudo k3s ctr images import -
@@ -703,12 +736,14 @@ docker save {quote(cfg.image)} {quote(self.rollback_tag)} | sudo k3s ctr images 
 
     # ------------------------------------------------------------------ prune
     def rollback_ref_matches(self, ref: str) -> bool:
-        base = self.cfg.image_name
-        if ref.startswith(base + ":sha-"):
-            return True
-        if f"/{base}:sha-" in ref:
-            return True
-        return False
+        value = ref.split("@", 1)[0]
+        slash = value.rfind("/")
+        colon = value.rfind(":")
+        if colon <= slash:
+            return False
+        if value[:colon] not in self.rollback_repos:
+            return False
+        return value[colon + 1 :].startswith("sha-")
 
     def in_use_text(self) -> str:
         result = self.kubectl(
@@ -739,6 +774,9 @@ docker save {quote(cfg.image)} {quote(self.rollback_tag)} | sudo k3s ctr images 
         for ref in others:
             info = self.ctr("images", "info", ref)
             created = image_created_at(info.stdout) if info.returncode == 0 else ""
+            if not created:
+                log(f"Warning: cannot read the creation time of {ref}. Keep it.")
+                continue
             scored.append((created, ref))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
 
@@ -857,6 +895,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> Config:
         parser.error("--keep-old-tags must be 0 or more.")
     if args.timeout < 1:
         parser.error("--timeout must be 1 second or more.")
+    if not ARCH_PATTERN.fullmatch(args.arch):
+        parser.error("--arch must contain only lowercase letters, digits, underscores, and hyphens.")
     try:
         statuses = parse_statuses(args.expect_status)
         split_image(args.image)
@@ -911,7 +951,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if cfg.json_output:
             result["error"] = str(exc)
         log(f"Error: {exc}")
-        code = 1
+        code = exc.exit_code
     if cfg.json_output:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     elif code == 0 and not cfg.dry_run:
