@@ -21,6 +21,7 @@ This repository contains reusable capabilities. The user and CEO agents use them
 |`music.playlist_to_cloud`|Download Spotify playlists with Downtify. Upload the tracks to OneDrive with rclone.|`capabilities/music.playlist_to_cloud/AGENT_GUIDE.md`|
 |`music.fill_from_youtube`|Find playlist tracks that Downtify missed. Match the audio on YouTube. Add them to the cloud folder.|`capabilities/music.fill_from_youtube/AGENT_GUIDE.md`|
 |`music.verify_playlist`|Check every track of a playlist against the Spotify preview. Find covers and wrong edits.|`capabilities/music.verify_playlist/AGENT_GUIDE.md`|
+| `verify.web_ui` | Open a page in headless Chrome over CDP: capture desktop and mobile screenshots, check DOM selectors and text, collect console errors. | `capabilities/verify.web_ui/AGENT_GUIDE.md` |
 
 ## Rules
 
