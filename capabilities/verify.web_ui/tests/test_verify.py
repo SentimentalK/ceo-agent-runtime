@@ -53,6 +53,7 @@ for arg in "$@"; do
 done
 printf '%s\n' "$@" > "$STUB_ARGV_LOG"
 printf '%s\n' "$$" > "$STUB_PID_LOG"
+printf '%s' "${UI_TOKEN:-}" > "$STUB_ENV_LOG"
 printf '9\n/devtools/browser/fake\n' > "$data_dir/DevToolsActivePort"
 sleep 30
 """
@@ -312,7 +313,7 @@ class DryRunTest(Case):
         self.assertEqual(result["viewports"], [{"width": 1440, "height": 900, "mobile": False}])
         self.assertIsNone(result["login"])
 
-    def test_dry_run_keeps_each_viewport_and_login_plan(self):
+    def test_dry_run_keeps_each_viewport_and_reports_login_not_completed(self):
         with patch.dict(os.environ, {"UI_TOKEN": "planned-token"}):
             code, stdout, _ = self.run_main(
                 [
@@ -337,7 +338,7 @@ class DryRunTest(Case):
         result = json.loads(stdout)
         self.assertEqual([item["width"] for item in result["viewports"]], [1440, 390])
         self.assertTrue(result["viewports"][1]["mobile"])
-        self.assertIs(result["login"], True)
+        self.assertIs(result["login"], False)
 
 
 class WebSocketFrameTest(Case):
@@ -570,10 +571,142 @@ class ConsoleFilterTest(Case):
         self.assertEqual(code, 1)
         result = json.loads(stdout)
         self.assertEqual(
-            result["console_errors"], [{"source": "log", "text": "app crashed"}]
+            result["console_errors"],
+            [{"source": "log", "text": "app crashed", "url": None}],
         )
         self.assertEqual(result["ignored_console_errors"], 1)
         self.assertFalse(result["ok"])
+
+    def test_log_entry_url_is_recorded_and_matched_by_ignore_pattern(self):
+        page = object.__new__(verify.CdpPage)
+        page.console_errors = []
+        page.page_errors = []
+        page._seen = set()
+        verify.CdpPage._on_event(
+            page,
+            "Log.entryAdded",
+            {
+                "entry": {
+                    "level": "error",
+                    "source": "network",
+                    "text": "beacon returned 404",
+                    "url": "https://cdn.example.com/beacon",
+                }
+            },
+        )
+        self.assertEqual(
+            page.console_errors,
+            [
+                {
+                    "source": "network",
+                    "text": "beacon returned 404",
+                    "url": "https://cdn.example.com/beacon",
+                }
+            ],
+        )
+        kept, ignored = verify.filter_errors(
+            page.console_errors, [re.compile(r"cdn\.example\.com/beacon")]
+        )
+        self.assertEqual(kept, [])
+        self.assertEqual(ignored, 1)
+
+    def test_kept_console_error_exposes_its_url_in_json(self):
+        code, stdout, _ = self.run_main(
+            [
+                "--url",
+                "https://example.com/",
+                "--out-dir",
+                str(self.out_dir),
+                "--json",
+            ],
+            page_factory=fake_page_factory(
+                console_errors=[
+                    {
+                        "source": "network",
+                        "text": "beacon returned 404",
+                        "url": "https://cdn.example.com/beacon",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(stdout)
+        self.assertEqual(result["console_errors"][0]["url"], "https://cdn.example.com/beacon")
+
+    def test_url_ignore_pattern_drops_a_third_party_beacon(self):
+        code, stdout, _ = self.run_main(
+            [
+                "--url",
+                "https://example.com/",
+                "--out-dir",
+                str(self.out_dir),
+                "--ignore-console-pattern",
+                "cdn.example.com/beacon",
+                "--assert-no-console-errors",
+                "--json",
+            ],
+            page_factory=fake_page_factory(
+                console_errors=[
+                    {
+                        "source": "network",
+                        "text": "beacon returned 404",
+                        "url": "https://cdn.example.com/beacon",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(stdout)
+        self.assertEqual(result["console_errors"], [])
+        self.assertEqual(result["ignored_console_errors"], 1)
+
+    def test_uncaught_page_error_fails_no_console_errors_assertion(self):
+        code, stdout, _ = self.run_main(
+            [
+                "--url",
+                "https://example.com/",
+                "--out-dir",
+                str(self.out_dir),
+                "--assert-no-console-errors",
+                "--json",
+            ],
+            page_factory=fake_page_factory(
+                page_errors=[{"source": "exception", "text": "Uncaught ReferenceError"}]
+            ),
+        )
+        self.assertEqual(code, 1)
+        result = json.loads(stdout)
+        self.assertFalse(result["ok"])
+        page_assertion = [item for item in result["assertions"] if item["type"] == "page_errors"]
+        self.assertEqual(page_assertion, [{"type": "page_errors", "count": 1, "ok": False}])
+
+    def test_ignored_page_error_does_not_fail_no_console_errors_assertion(self):
+        code, stdout, _ = self.run_main(
+            [
+                "--url",
+                "https://example.com/",
+                "--out-dir",
+                str(self.out_dir),
+                "--ignore-console-pattern",
+                "favicon",
+                "--assert-no-console-errors",
+                "--json",
+            ],
+            page_factory=fake_page_factory(
+                page_errors=[
+                    {
+                        "source": "exception",
+                        "text": "favicon load failed",
+                        "url": "https://example.com/favicon.ico",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(stdout)
+        self.assertTrue(result["ok"])
+        page_assertion = [item for item in result["assertions"] if item["type"] == "page_errors"]
+        self.assertEqual(page_assertion, [{"type": "page_errors", "count": 0, "ok": True}])
 
     def test_pattern_also_filters_page_errors(self):
         code, stdout, _ = self.run_main(
@@ -594,6 +727,7 @@ class ConsoleFilterTest(Case):
         self.assertEqual(code, 0)
         result = json.loads(stdout)
         self.assertEqual(result["ignored_console_errors"], 1)
+        self.assertTrue(result["ok"])
 
 
 class LoginTest(Case):
@@ -671,6 +805,36 @@ class LoginTest(Case):
         self.assertNotIn("token-abc", stdout + stderr)
         self.assertIn("login_error", json.loads(stdout))
 
+    def test_successful_login_reports_true_and_sends_the_token(self):
+        token = "login-ok-token"
+        page_holder = {}
+
+        def factory(browser, cfg, deadline):
+            page_holder["page"] = FakePage(browser, cfg, deadline, login_result={"status": 204})
+            return page_holder["page"]
+
+        with patch.dict(os.environ, {"UI_TOKEN": token}):
+            code, stdout, _ = self.run_main(self.login_args(), page_factory=factory)
+        self.assertEqual(code, 0)
+        result = json.loads(stdout)
+        self.assertIs(result["login"], True)
+        self.assertEqual(page_holder["page"].login_calls, [(self.LOGIN, token)])
+
+    def test_browser_start_failure_reports_login_false(self):
+        class BrokenBrowser(FakeBrowser):
+            def start(self, deadline):
+                raise verify.VerifyError("browser failed to start")
+
+        with patch.dict(os.environ, {"UI_TOKEN": "some-token"}):
+            code, stdout, stderr = self.run_main(
+                self.login_args(),
+                browser_factory=lambda cfg: BrokenBrowser(cfg),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("browser failed to start", stderr)
+        result = json.loads(stdout)
+        self.assertIs(result["login"], False)
+
     def test_login_expression_posts_json_with_credentials(self):
         expression = verify.build_login_expression(self.LOGIN, "abc123")
         self.assertIn("credentials: 'include'", expression)
@@ -692,13 +856,15 @@ class CleanupTest(Case):
     def stub_env(self):
         argv_log = Path(self.tmp.name) / "argv.log"
         pid_log = Path(self.tmp.name) / "pid.log"
+        env_log = Path(self.tmp.name) / "env.log"
         self.chrome = self.create_stub_chrome()
         environment = {
             "VERIFY_WEB_UI_CHROME": str(self.chrome),
             "STUB_ARGV_LOG": str(argv_log),
             "STUB_PID_LOG": str(pid_log),
+            "STUB_ENV_LOG": str(env_log),
         }
-        return argv_log, pid_log, environment
+        return argv_log, pid_log, env_log, environment
 
     def assert_gone(self, pid_log):
         pid = int(pid_log.read_text(encoding="utf-8").strip())
@@ -721,7 +887,7 @@ class CleanupTest(Case):
         self.assertFalse(Path(profile).exists(), "The temp user data directory was not removed.")
 
     def test_cleanup_kills_chrome_and_removes_profile_after_success(self):
-        argv_log, pid_log, environment = self.stub_env()
+        argv_log, pid_log, env_log, environment = self.stub_env()
         with patch.dict(os.environ, environment):
             code, stdout, stderr = self.run_main(
                 ["--url", "https://example.com/", "--out-dir", str(self.out_dir), "--json"],
@@ -735,7 +901,7 @@ class CleanupTest(Case):
         self.assertTrue(result["ok"])
 
     def test_cleanup_kills_chrome_after_failure(self):
-        argv_log, pid_log, environment = self.stub_env()
+        argv_log, pid_log, env_log, environment = self.stub_env()
         with patch.dict(os.environ, environment):
             code, _, stderr = self.run_main(
                 ["--url", "https://example.com/", "--out-dir", str(self.out_dir), "--json"],
@@ -746,6 +912,84 @@ class CleanupTest(Case):
         self.assertIn("navigation failed", stderr)
         self.assert_gone(pid_log)
         self.assert_profile_removed(argv_log)
+
+    def test_failing_clear_does_not_mask_the_navigation_error(self):
+        class ClearFailingPage(FakePage):
+            def clear_viewport(self):
+                raise verify.VerifyError("clear failed")
+
+        def factory(browser, cfg, deadline):
+            return ClearFailingPage(browser, cfg, deadline, fail_on="navigate")
+
+        code, stdout, stderr = self.run_main(
+            ["--url", "https://example.com/", "--out-dir", str(self.out_dir), "--json"],
+            page_factory=factory,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("navigation failed", stderr)
+        self.assertNotIn("clear failed", stderr)
+        self.assertEqual(json.loads(stdout)["error"], "navigation failed")
+
+    def test_failing_clear_alone_is_a_runtime_failure(self):
+        class ClearFailingPage(FakePage):
+            def clear_viewport(self):
+                raise verify.VerifyError("clear failed")
+
+        def factory(browser, cfg, deadline):
+            return ClearFailingPage(browser, cfg, deadline)
+
+        code, stdout, stderr = self.run_main(
+            ["--url", "https://example.com/", "--out-dir", str(self.out_dir), "--json"],
+            page_factory=factory,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("clear failed", stderr)
+
+    def test_login_token_is_absent_from_child_env_and_masked_in_errors(self):
+        token = "leak-check-token"
+        argv_log, pid_log, env_log, environment = self.stub_env()
+        page_holder = {}
+
+        def factory(browser, cfg, deadline):
+            page_holder["page"] = FakePage(
+                browser,
+                cfg,
+                deadline,
+                login_result={"status": 204},
+                console_errors=[
+                    {"source": "console", "text": f"beacon rejected {token}"},
+                    {"source": "log", "text": "clean error"},
+                ],
+                page_errors=[{"source": "exception", "text": f"uncaught {token}"}],
+            )
+            return page_holder["page"]
+
+        args = [
+            "--url",
+            "https://example.com/app",
+            "--out-dir",
+            str(self.out_dir),
+            "--login-url",
+            "https://example.com/auth/login",
+            "--login-token-env",
+            "UI_TOKEN",
+            "--json",
+        ]
+        with patch.dict(os.environ, environment), patch.dict(
+            os.environ, {"UI_TOKEN": token}
+        ):
+            code, stdout, stderr = self.run_main(
+                args, page_factory=factory, browser_factory=None
+            )
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn(token, stdout)
+        self.assertNotIn(token, stderr)
+        result = json.loads(stdout)
+        self.assertTrue(result["login"])
+        self.assertEqual(result["console_errors"][0]["text"], "beacon rejected ***")
+        self.assertEqual(result["page_errors"][0]["text"], "uncaught ***")
+        self.assertEqual(env_log.read_text(encoding="utf-8"), "")
+        self.assertEqual(page_holder["page"].login_calls, [("https://example.com/auth/login", token)])
 
     def test_missing_browser_is_a_runtime_failure(self):
         with patch.dict(os.environ, {"VERIFY_WEB_UI_CHROME": "/nonexistent/chrome"}):
@@ -807,6 +1051,34 @@ class RunChecksTest(Case):
         names = [Path(path).name for path in result["screenshots"]]
         self.assertEqual(names, ["viewport-1440x900.png", "viewport-390x844.png"])
         self.assertTrue(all(Path(path).is_absolute() for path in result["screenshots"]))
+
+    def test_duplicate_viewports_capture_one_screenshot(self):
+        page_holder = {}
+
+        def factory(browser, cfg, deadline):
+            page_holder["page"] = FakePage(browser, cfg, deadline)
+            return page_holder["page"]
+
+        code, stdout, _ = self.run_main(
+            [
+                "--url",
+                "https://example.com/",
+                "--out-dir",
+                str(self.out_dir),
+                "--viewport",
+                "1440x900",
+                "--viewport",
+                "1440x900",
+                "--json",
+            ],
+            page_factory=factory,
+        )
+        self.assertEqual(code, 0)
+        result = json.loads(stdout)
+        self.assertEqual(len(result["screenshots"]), 1)
+        self.assertEqual(Path(result["screenshots"][0]).name, "viewport-1440x900.png")
+        self.assertEqual(result["viewports"], [{"width": 1440, "height": 900, "mobile": False}])
+        self.assertEqual(page_holder["page"].viewports, [(1440, 900)])
 
     def test_viewport_flag_mobile_and_clear(self):
         page_holder = {}

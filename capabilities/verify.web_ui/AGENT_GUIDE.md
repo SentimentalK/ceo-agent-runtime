@@ -37,13 +37,13 @@ capabilities/verify.web_ui/run \
 
 - `--url`: Page URL to open. Use `http` or `https`. This option is required.
 - `--out-dir`: Directory for the screenshots. The tool creates the directory. This option is required.
-- `--viewport`: Viewport size as `WIDTHxHEIGHT`. Repeat the option for more sizes. Default: `1440x900`. The tool sets mobile mode when the width is less than 600 pixels.
+- `--viewport`: Viewport size as `WIDTHxHEIGHT`. Repeat the option for more sizes. Default: `1440x900`. The tool ignores a repeated size. The first occurrence wins. The tool sets mobile mode when the width is less than 600 pixels.
 - `--wait-ms`: Wait time after each page load. Default: `0`.
 - `--wait-selector`: Wait until this selector exists. Default: no selector wait.
 - `--assert-selector`: Require at least one matching element. Repeat the option for more selectors.
 - `--assert-text`: Require this text in the visible body text. Repeat the option for more texts.
-- `--assert-no-console-errors`: Require an empty console error list after filtering.
-- `--ignore-console-pattern`: Python regex. Remove matching console errors and page errors. Repeat the option for more patterns.
+- `--assert-no-console-errors`: Require no kept console errors and no kept page errors after filtering.
+- `--ignore-console-pattern`: Python regex. Remove matching console errors and page errors. The tool matches the regex against the source, the text, and the resource URL. Repeat the option for more patterns.
 - `--login-url`: Login endpoint. Use it together with `--login-token-env`.
 - `--login-token-env`: Name of the environment variable that holds the login token. Use it together with `--login-url`.
 - `--timeout`: Time limit in seconds for the whole run. Default: `30`.
@@ -57,8 +57,8 @@ capabilities/verify.web_ui/run \
 3. Start Chrome with `--headless=new` and a temporary user data directory. Read the debugging port from `DevToolsActivePort`.
 4. Read the page target from the CDP HTTP endpoint `/json/list`. Open one WebSocket to the target.
 5. Enable the `Page`, `Runtime`, and `Log` domains.
-6. When login is configured, open `--login-url`. Run an async `fetch` POST with the JSON token and `credentials: "include"`. Accept a status from 200 to 399. Stop with exit code 1 on another status or a fetch error.
-7. For each viewport, set the device metrics. Open `--url` one time. Apply the waits. Write `viewport-<WIDTH>x<HEIGHT>.png` into `--out-dir`. Clear the device metrics.
+6. When login is configured, open `--login-url`. Run an async `fetch` POST with the JSON token and `credentials: "include"`. Accept a status from 200 to 399. Stop with exit code 1 on another status or a fetch error. Set `login` to `true` only after the POST succeeds.
+7. For each viewport, set the device metrics. Open `--url` one time for each viewport. Apply the waits. Write `viewport-<WIDTH>x<HEIGHT>.png` into `--out-dir`. Clear the device metrics.
 8. Evaluate the assertions on the page after the last viewport.
 9. Filter the console errors and page errors. Apply every `--ignore-console-pattern` regex to both lists. Remove duplicate entries.
 10. Stop Chrome with `SIGTERM`, then `SIGKILL`. Remove the temporary user data directory. Do this on success, error, and timeout.
@@ -74,11 +74,11 @@ capabilities/verify.web_ui/run \
 - `viewports`: The viewport list. Each item has `width`, `height`, and `mobile`.
 - `screenshots`: Absolute paths of the screenshot files. Empty in a dry run.
 - `assertions`: One record for each check. A selector record has `type`, `selector`, `count`, and `ok`. A text record has `type`, `text`, and `ok`. The console check has `type`, `count`, and `ok`.
-- `console_errors`: Console errors that remain after filtering. Each item has `source` and `text`.
-- `page_errors`: Page exceptions that remain after filtering. Each item has `source` and `text`.
+- `console_errors`: Console errors that remain after filtering. Each item has `source`, `text`, and `url`. The `url` is `null` when Chrome does not give one.
+- `page_errors`: Page exceptions that remain after filtering. Each item has `source`, `text`, and `url`. The `url` is `null` when Chrome does not give one.
 - `duration_ms`: Run time in milliseconds. `0` in a dry run.
 - `dry_run`: `true` for a dry run.
-- `login`: `true` when login is configured and succeeded. `false` when login failed. `null` when login is not configured.
+- `login`: `null` when login is not configured. `true` only after the login POST succeeds. `false` when login is configured but did not complete. A dry run reports `false` for a configured login because no login runs.
 - `ignored_console_errors`: Number of entries removed from `console_errors` and `page_errors` by the ignore patterns.
 
 A failure adds `error`. A login failure adds `login_error` too.
@@ -98,9 +98,10 @@ A dry run prints the JSON object also without `--json`. It has `ok: true`, `dry_
 2. Do not pass the token as a command line value. The tool has no such option.
 3. The tool reads the token from the environment only. It does not read a file.
 4. The tool sends the token in the page `fetch` body only. It does not put the token in a URL, a filename, a log line, or the JSON output.
-5. The tool masks the token in error text.
-6. An empty or missing token variable stops the run with exit code 2 before Chrome starts.
-7. The cookie from the login response stays in the same Chrome context. The tool opens `--url` in that context.
+5. The tool does not pass the token variable to the Chrome child process. It removes the variable from the Chrome environment copy.
+6. The tool masks the token in error text, console error text, page error text, and error URLs.
+7. An empty or missing token variable stops the run with exit code 2 before Chrome starts.
+8. The cookie from the login response stays in the same Chrome context. The tool opens `--url` in that context.
 
 ## Examples
 

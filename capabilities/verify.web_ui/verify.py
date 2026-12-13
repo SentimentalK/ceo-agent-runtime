@@ -228,7 +228,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> Config:
         except re.error as exc:
             parser.error(f"Bad --ignore-console-pattern '{text}': {exc}")
 
-    viewports = tuple(args.viewports) if args.viewports else (DEFAULT_VIEWPORT,)
+    requested = tuple(args.viewports) if args.viewports else (DEFAULT_VIEWPORT,)
+    viewports = tuple(dict.fromkeys(requested))
     return Config(
         url=args.url,
         out_dir=Path(args.out_dir).expanduser().resolve(),
@@ -264,7 +265,7 @@ def base_result(cfg: Config) -> dict:
         "page_errors": [],
         "duration_ms": 0,
         "dry_run": cfg.dry_run,
-        "login": True if cfg.login_configured else None,
+        "login": None,
         "ignored_console_errors": 0,
     }
 
@@ -574,28 +575,40 @@ class CdpPage:
             raise
 
     # --------------------------------------------------------------- recording
-    def _add_console(self, source: str, text: str) -> None:
-        key = (source, text)
+    def _add_console(self, source: str, text: str, url: Optional[str] = None) -> None:
+        key = (source, text, url)
         if key in self._seen:
             return
         self._seen.add(key)
-        self.console_errors.append({"source": source, "text": text})
+        self.console_errors.append({"source": source, "text": text, "url": url})
 
     def _on_event(self, method: str, params: dict) -> None:
         if method == "Runtime.consoleAPICalled":
             if params.get("type") != "error":
                 return
             args = params.get("args") or []
-            self._add_console("console", " ".join(remote_text(arg) for arg in args if isinstance(arg, dict)))
+            self._add_console(
+                "console",
+                " ".join(remote_text(arg) for arg in args if isinstance(arg, dict)),
+            )
         elif method == "Log.entryAdded":
             entry = params.get("entry") or {}
             if entry.get("level") == "error":
-                self._add_console(str(entry.get("source") or "log"), str(entry.get("text") or ""))
+                url = entry.get("url")
+                self._add_console(
+                    str(entry.get("source") or "log"),
+                    str(entry.get("text") or ""),
+                    str(url) if url else None,
+                )
         elif method == "Runtime.exceptionThrown":
             details = params.get("exceptionDetails") or {}
             text = exception_text(details)
-            if text not in {item["text"] for item in self.page_errors}:
-                self.page_errors.append({"source": "exception", "text": text})
+            url = details.get("url")
+            url = str(url) if url else None
+            if not any(
+                item["text"] == text and item.get("url") == url for item in self.page_errors
+            ):
+                self.page_errors.append({"source": "exception", "text": text, "url": url})
 
     # ----------------------------------------------------------------- page API
     def set_viewport(self, width: int, height: int) -> None:
@@ -722,6 +735,14 @@ def chrome_argv(chrome: str, user_data_dir: str) -> list[str]:
     ]
 
 
+def chrome_environment(cfg: Config) -> dict:
+    """Return the Chrome environment without the login token variable."""
+    environment = dict(os.environ)
+    if cfg.login_token_env:
+        environment.pop(cfg.login_token_env, None)
+    return environment
+
+
 def find_chrome() -> str:
     """Return the Chrome executable. Accept an environment override."""
     override = os.environ.get(CHROME_ENV, "").strip()
@@ -790,6 +811,7 @@ class ChromeBrowser:
         try:
             self.proc = subprocess.Popen(
                 argv,
+                env=chrome_environment(self.cfg),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -872,12 +894,22 @@ def filter_errors(
     kept = []
     ignored = 0
     for item in errors:
-        haystack = f"{item.get('source', '')} {item.get('text', '')}"
+        haystack = f"{item.get('source', '')} {item.get('text', '')} {item.get('url') or ''}"
         if any(pattern.search(haystack) for pattern in patterns):
             ignored += 1
             continue
         kept.append(item)
     return kept, ignored
+
+
+def mask_error_record(item: dict, token: Optional[str]) -> dict:
+    """Return an error record with the token removed from its text and URL."""
+    url = item.get("url")
+    return {
+        "source": item.get("source", ""),
+        "text": mask_secret(str(item.get("text", "")), token),
+        "url": mask_secret(str(url), token) if url else None,
+    }
 
 
 def evaluate_assertions(cfg: Config, page) -> list[dict]:
@@ -920,13 +952,17 @@ def run_page_checks(cfg: Config, page, result: dict) -> None:
     """Capture every viewport, run the assertions, and fill the result."""
     cfg.out_dir.mkdir(parents=True, exist_ok=True)
 
+    token = os.environ.get(cfg.login_token_env, "") if cfg.login_token_env else None
+
     if cfg.login_configured:
         log(f"Login through {cfg.login_url}.")
         perform_login(page, cfg)
+        result["login"] = True
 
     for width, height in cfg.viewports:
         log(f"Viewport {width}x{height}.")
         page.set_viewport(width, height)
+        failed = False
         try:
             page.navigate(cfg.url)
             if cfg.wait_selector:
@@ -937,19 +973,29 @@ def run_page_checks(cfg: Config, page, result: dict) -> None:
             result["screenshots"].append(str(screenshot.resolve()))
             result["final_url"] = page.final_url()
             result["title"] = page.title()
+        except BaseException:
+            failed = True
+            raise
         finally:
-            page.clear_viewport()
+            try:
+                page.clear_viewport()
+            except Exception:
+                if not failed:
+                    raise
 
     console_errors, ignored_console = filter_errors(page.console_errors, cfg.ignore_patterns)
     page_errors, ignored_pages = filter_errors(page.page_errors, cfg.ignore_patterns)
-    result["console_errors"] = console_errors
-    result["page_errors"] = page_errors
+    result["console_errors"] = [mask_error_record(item, token) for item in console_errors]
+    result["page_errors"] = [mask_error_record(item, token) for item in page_errors]
     result["ignored_console_errors"] = ignored_console + ignored_pages
 
     assertions = evaluate_assertions(cfg, page)
     if cfg.assert_no_console_errors:
         assertions.append(
             {"type": "console_errors", "count": len(console_errors), "ok": not console_errors}
+        )
+        assertions.append(
+            {"type": "page_errors", "count": len(page_errors), "ok": not page_errors}
         )
     result["assertions"] = assertions
     result["ok"] = all(item["ok"] for item in assertions)
@@ -968,6 +1014,8 @@ def verify(
     if cfg.dry_run:
         result["ok"] = True
         result["duration_ms"] = 0
+        if cfg.login_configured:
+            result["login"] = False
         return result
 
     started = time.monotonic()
@@ -1040,8 +1088,9 @@ def main(
         result["ok"] = False
         message = mask_secret(str(exc), token)
         result["error"] = message
-        if isinstance(exc, LoginError):
+        if cfg.login_configured and result.get("login") is not True:
             result["login"] = False
+        if isinstance(exc, LoginError):
             result["login_error"] = message
         log(f"Error: {message}")
         code = exc.exit_code
@@ -1049,6 +1098,8 @@ def main(
         result["ok"] = False
         message = mask_secret(str(exc), token)
         result["error"] = message
+        if cfg.login_configured and result.get("login") is not True:
+            result["login"] = False
         log(f"Error: {message}")
         code = 1
     if code == 0:
